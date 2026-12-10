@@ -44,7 +44,7 @@ defmodule FoodStreet.PancakeMessageDebouncerTest do
       start_supervised!(
         {PancakeMessageDebouncer,
          name: nil,
-         debounce_ms: 80,
+         debounce_ms: 10_000,
          task_supervisor: task_supervisor,
          handler: {__MODULE__, :deliver, [self()]}}
       )
@@ -53,11 +53,20 @@ defmodule FoodStreet.PancakeMessageDebouncerTest do
     second = %{conversation_id: "conv-1", message_id: "msg-2", text: "xôi nhé"}
 
     assert :ok = PancakeMessageDebouncer.enqueue(debouncer, first)
-    refute_receive {:delivered, _}, 50
+    previous = :sys.get_state(debouncer).batches[first.conversation_id]
 
     assert :ok = PancakeMessageDebouncer.enqueue(debouncer, second)
-    refute_receive {:delivered, _}, 50
-    assert_receive {:delivered, [^first, ^second]}, 60
+    current = :sys.get_state(debouncer).batches[first.conversation_id]
+    assert Process.read_timer(previous.timer_ref) == false
+    assert is_integer(Process.read_timer(current.timer_ref))
+    assert previous.batch_ref != current.batch_ref
+
+    # An already queued flush from the cancelled timer must leave the new batch intact.
+    send(debouncer, {:flush, first.conversation_id, previous.batch_ref})
+    assert :sys.get_state(debouncer).batches[first.conversation_id] == current
+
+    send(debouncer, {:flush, first.conversation_id, current.batch_ref})
+    assert_receive {:delivered, [^first, ^second]}, 1_000
   end
 
   test "handler chậm của một conversation không chặn conversation khác" do
