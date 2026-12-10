@@ -9,13 +9,14 @@
 2. Render dùng Blueprint `render.yaml`, runtime Elixir, region Singapore, thư
    mục `backend/` và health check `/api/health`. Start command chạy migration
    qua URL direct rồi mở Phoenix với URL pooled. Điền `DATABASE_URL`,
-   `DATABASE_URL_UNPOOLED` và bốn biến `AWS_*` do `neon deploy` sinh. Nếu dùng
+   `DATABASE_URL_UNPOOLED` do `neon deploy` sinh. Render tắt tính năng chia sẻ
+   HTML (`SHARED_PAGES_ENABLED=false`) nên không cần biến `AWS_*`. Nếu dùng
    webhook Pancake hoặc bot Panchat, chuyển các biến bí mật tương ứng từ môi
    trường cũ sang Render. Không chạy seed mẫu trên cơ sở dữ liệu đã restore.
 3. Trên Vercel, chọn Root Directory **`frontend`** và Framework Preset **Vite**.
    Đặt `RENDER_BACKEND_URL=https://<tên-service>.onrender.com` và redeploy sau
-   khi Render báo healthy. Giữ `VITE_API_URL=/api` (mặc định) để cả API và
-   `/share/` qua cùng origin và giữ cookie `fs_share`. Cấu hình `vercel.mjs`
+   khi Render báo healthy. Giữ `VITE_API_URL=/api` (mặc định) để gọi API qua
+   cùng origin. Cấu hình `vercel.mjs`
    cũng phục vụ `index.html` khi mở thẳng `/login` hoặc tải lại một route React.
 
 Giữ VPS cũ để rollback, nhưng không cho hai hệ thống cùng ghi sau cutover.

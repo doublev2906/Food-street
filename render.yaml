@@ -20,6 +20,8 @@ services:
         value: "5"
       - key: RUN_ORDER_SCHEDULER
         value: "false"
+      - key: SHARED_PAGES_ENABLED
+        value: "false"
       - key: FRONTEND_URL
         value: https://footstreet-one.vercel.app
       - key: CORS_ORIGINS
@@ -31,12 +33,4 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_URL_UNPOOLED
-        sync: false
-      - key: AWS_ACCESS_KEY_ID
-        sync: false
-      - key: AWS_SECRET_ACCESS_KEY
-        sync: false
-      - key: AWS_ENDPOINT_URL_S3
-        sync: false
-      - key: AWS_REGION
         sync: false

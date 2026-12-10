@@ -17,7 +17,6 @@ export const config = {
   rewrites: [
     ...(backend ? [
       { source: '/api/:path*', destination: `${backend}/api/:path*` },
-      { source: '/share/:path*', destination: `${backend}/share/:path*` },
     ] : []),
     // Never serve the SPA for API, shared HTML, or static-file requests.
     { source: '/((?!api(?:/|$)|share(?:/|$)|.*\\.[^/]+$).*)', destination: '/index.html' },

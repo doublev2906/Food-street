@@ -50,9 +50,17 @@ if share_dir = System.get_env("SHARE_DIR") do
   config :food_street, :share_dir, share_dir
 end
 
+shared_pages_default = if System.get_env("RENDER") == "true", do: "false", else: "true"
+
+shared_pages_enabled =
+  System.get_env("SHARED_PAGES_ENABLED", shared_pages_default) not in ~w(false 0)
+
+config :food_street, :shared_pages_enabled, shared_pages_enabled
+
 # Neon supplies AWS-standard credentials for the linked branch's private bucket.
 if config_env() != :test do
-  with endpoint when is_binary(endpoint) and endpoint != "" <-
+  with true <- shared_pages_enabled,
+       endpoint when is_binary(endpoint) and endpoint != "" <-
          System.get_env("AWS_ENDPOINT_URL_S3") do
     config :food_street, :shared_page_object_storage,
       endpoint: endpoint,
