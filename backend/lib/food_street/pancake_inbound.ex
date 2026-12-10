@@ -13,13 +13,22 @@ defmodule FoodStreet.PancakeInbound do
   env `PANCHAT_BOT_TOKEN`). Chưa cấu hình `GEMINI_API_KEY` thì bỏ qua phân loại, relay
   thẳng như trước (không coi là lỗi).
 
-  `PancakeWebhookController` chỉ kiểm tra payload và đưa tin vào bộ debounce; batch
-  được xử lý sau khoảng im lặng đã cấu hình.
+  Chrome được gửi trước và có mốc chống trùng riêng với Panchat.
+  `PancakeWebhookController` đưa tin vào bộ debounce trước khi xử lý batch.
   """
 
   require Logger
 
-  alias FoodStreet.{Catalog, Panchat, Repo, Ordering, Gemini, PancakeMessageDebouncer}
+  alias FoodStreet.{
+    BrowserPush,
+    Catalog,
+    Panchat,
+    Repo,
+    Ordering,
+    Gemini,
+    PancakeMessageDebouncer
+  }
+
   alias FoodStreet.PancakeWebhookEvent
 
   @doc """
@@ -63,31 +72,19 @@ defmodule FoodStreet.PancakeInbound do
       [first | _] ->
         with %Catalog.Category{} = category <-
                Catalog.get_category_by_conversation_id(first.conversation_id) ||
-                 {:skip, :no_category},
-             token when is_binary(token) <-
-               Panchat.bot_token() || {:error, :no_bot_token} do
-          ctx = stack_messages(messages)
+                 {:skip, :no_category} do
+          token = Panchat.bot_token()
 
-          # Chỉ đánh dấu từng message_id SAU KHI gửi thành công. Batch gửi lỗi vẫn
-          # không bị coi là đã xử lý nếu nguồn webhook gửi lại.
-          case dispatch(category, ctx, token) do
-            {:ok, :relayed} ->
-              Enum.each(messages, &mark_processed(&1.message_id))
-              {:ok, :relayed}
+          if token || BrowserPush.enabled?() do
+            {push_event, subject, send_panchat} =
+              plan_delivery(category, stack_messages(messages))
 
-            other ->
-              other
+            keys = Enum.map(messages, &("seller_message:" <> &1.message_id))
+            BrowserPush.notify_once(keys, push_event, subject)
+            relay_to_panchat(messages, token, send_panchat)
+          else
+            no_bot_token()
           end
-        else
-          {:skip, _} = skip ->
-            skip
-
-          {:error, :no_bot_token} = err ->
-            Logger.warning("[PancakeInbound] chưa cấu hình PANCHAT_BOT_TOKEN — bỏ xử lý")
-            err
-
-          {:error, _} = err ->
-            err
         end
     end
   end
@@ -169,34 +166,39 @@ defmodule FoodStreet.PancakeInbound do
   # Phân loại tin nhà bán rồi hành động theo ý định. Đợt còn hiệu lực gần nhất (mở
   # hoặc đã chốt — nhà bán thường báo sau khi đã chốt/gửi đơn) cần cho
   # OUT_OF_STOCK/READY_FOR_PICKUP; không có đợt thì mọi thứ về relay nguyên văn.
-  defp dispatch(category, ctx, token) do
+  defp plan_delivery(category, ctx) do
     go = Ordering.get_active_group_order_for_category(category.id)
 
     case classify_intent(category, ctx, go) |> IO.inspect(label: "Gemini Classification") do
       {:ok, %{intent: "OUT_OF_STOCK", items: items}} when not is_nil(go) ->
         case Ordering.users_ordering_items(go, items) do
-          [] -> plain_relay(category, ctx, token)
-          users -> normalize(Panchat.send_stock_alert(users, items, token))
+          [] ->
+            plain_relay(category, ctx, go)
+
+          users ->
+            {:out_of_stock, {go.id, users}, &Panchat.send_stock_alert(users, items, &1)}
         end
 
       {:ok, %{intent: "READY_FOR_PICKUP"}} when not is_nil(go) ->
         case Ordering.list_runners(go) do
-          [] -> plain_relay(category, ctx, token)
-          runners -> normalize(Panchat.send_pickup_alert(go, runners, token))
+          [] ->
+            plain_relay(category, ctx, go)
+
+          runners ->
+            {:pickup_ready, {go.id, runners}, &Panchat.send_pickup_alert(go, runners, &1)}
         end
 
       {:ok, %{intent: "PAYMENT"}} ->
-        normalize(
-          Panchat.send_channel_message(token, payment_text(category, ctx), mention_all: false)
-        )
+        {:seller_payment, go && go.id,
+         &Panchat.send_channel_message(&1, payment_text(category, ctx), mention_all: false)}
 
       {:error, reason} ->
         Logger.warning("[PancakeInbound] Gemini phân loại lỗi: #{inspect(reason)}")
-        plain_relay(category, ctx, token, gemini_failed: true)
+        plain_relay(category, ctx, go, gemini_failed: true)
 
       # OTHER, hoặc intent cần đợt mà không có đợt mở → relay nguyên văn.
       _ ->
-        plain_relay(category, ctx, token)
+        plain_relay(category, ctx, go)
     end
   end
 
@@ -215,7 +217,7 @@ defmodule FoodStreet.PancakeInbound do
   end
 
   # Relay nguyên văn (không tag @all). `gemini_failed: true` nối thêm 1 dòng báo lỗi.
-  defp plain_relay(category, ctx, token, opts \\ []) do
+  defp plain_relay(category, ctx, go, opts \\ []) do
     text = relay_text(category, ctx)
 
     text =
@@ -225,16 +227,26 @@ defmodule FoodStreet.PancakeInbound do
         text
       end
 
-    normalize(Panchat.send_channel_message(token, text, mention_all: false))
+    {:seller_reply, go && go.id, &Panchat.send_channel_message(&1, text, mention_all: false)}
   end
 
-  # Quy về {:ok, :relayed} khi gửi Panchat thành công; giữ nguyên {:error, _} để
-  # KHÔNG mark_processed (Pancake sẽ gửi lại).
-  defp normalize({:ok, _}), do: {:ok, :relayed}
+  defp relay_to_panchat(_messages, nil, _send_panchat), do: no_bot_token()
 
-  defp normalize({:error, reason} = err) do
-    Logger.warning("[PancakeInbound] gửi Panchat lỗi: #{inspect(reason)}")
-    err
+  defp relay_to_panchat(messages, token, send_panchat) do
+    case send_panchat.(token) do
+      {:ok, _} ->
+        Enum.each(messages, &mark_processed(&1.message_id))
+        {:ok, :relayed}
+
+      {:error, reason} = error ->
+        Logger.warning("[PancakeInbound] gửi Panchat lỗi: #{inspect(reason)}")
+        error
+    end
+  end
+
+  defp no_bot_token do
+    Logger.warning("[PancakeInbound] chưa cấu hình PANCHAT_BOT_TOKEN — bỏ gửi Panchat")
+    {:error, :no_bot_token}
   end
 
   @doc "Nội dung tin relay nguyên văn vào Panchat (thuần, không gọi mạng — tách để test)."

@@ -28,6 +28,14 @@ if frontend_url = System.get_env("FRONTEND_URL") do
   config :food_street, :frontend_url, frontend_url
 end
 
+if config_env() != :test do
+  credential = System.get_env("FCM_SERVICE_ACCOUNT_JSON", "") |> String.trim()
+
+  if credential != "" do
+    config :food_street, :firebase_push, credential
+  end
+end
+
 if cors_origins = System.get_env("CORS_ORIGINS") do
   origins =
     cors_origins |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))

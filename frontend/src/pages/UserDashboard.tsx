@@ -12,6 +12,7 @@ import {
   type Order,
 } from "../api";
 import { useAuth } from "../auth";
+import { BrowserPushSettings } from "../BrowserPushSettings";
 import { Header, Money, Spinner, StatusBadge } from "../components";
 import { useTabParam } from "../hooks";
 import {
@@ -81,6 +82,7 @@ export default function UserDashboard() {
                 {label}
               </button>
             ))}
+            <BrowserPushSettings />
           </aside>
           <main className="dash-content" key={tab}>
             {tab === "order" && (

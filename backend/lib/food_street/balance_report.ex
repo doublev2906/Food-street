@@ -1,6 +1,6 @@
 defmodule FoodStreet.BalanceReport do
   @moduledoc """
-  Báo số dư quỹ của từng người vào Panchat lúc 17:00 (GMT+7) mỗi ngày.
+  Báo cập nhật số dư qua Chrome rồi gửi báo cáo vào Panchat lúc 17:00 (GMT+7).
 
   `run_tick/1` được `FoodStreet.OrderScheduler` gọi định kỳ. Tin gửi bằng **token bot**
   (`Panchat.bot_token/0`, env `PANCHAT_BOT_TOKEN`). Chống gửi trùng trong ngày bằng
@@ -9,7 +9,7 @@ defmodule FoodStreet.BalanceReport do
   import Ecto.Query, warn: false
   require Logger
 
-  alias FoodStreet.{Repo, Panchat, Scheduling}
+  alias FoodStreet.{BrowserPush, Repo, Panchat, Scheduling}
   alias FoodStreet.Accounts.User
 
   @job "balance_report"
@@ -17,7 +17,7 @@ defmodule FoodStreet.BalanceReport do
   @vn_offset_seconds 7 * 3600
 
   @doc """
-  Một nhịp: nếu đã tới 17:00 (VN) và hôm nay chưa gửi thì báo số dư vào Panchat.
+  Một nhịp: nếu đã tới 17:00 (VN), ưu tiên Chrome rồi thử báo số dư vào Panchat.
   Trả `{:ok, :sent}` | `{:ok, :skipped, reason}` | `{:error, reason}`.
   """
   def run_tick(now_utc \\ DateTime.utc_now()) do
@@ -36,9 +36,11 @@ defmodule FoodStreet.BalanceReport do
   end
 
   defp do_send(vn_date) do
+    BrowserPush.notify_once(["balance_report:#{vn_date}"], :balance_report)
+
     case Panchat.bot_token() do
       nil ->
-        Logger.warning("[BalanceReport] chưa cấu hình PANCHAT_BOT_TOKEN — bỏ qua")
+        Logger.warning("[BalanceReport] chưa cấu hình PANCHAT_BOT_TOKEN — bỏ gửi Panchat")
         {:ok, :skipped, :no_bot_token}
 
       token ->

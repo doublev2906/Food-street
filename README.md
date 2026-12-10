@@ -77,9 +77,49 @@ không chạy seed mẫu.
 biến Neon cùng `SECRET_KEY_BASE` và `GUARDIAN_SECRET_KEY` vào môi trường của
 Phoenix. Với Docker Compose, thêm chúng vào `.env` trên VPS.
 
+### Thông báo Chrome qua Firebase
+
+Food Street gửi thêm thông báo Chrome cho các luồng đang gửi Panchat. Chỉ
+tài khoản đang hoạt động và đã bật thông báo trên trình duyệt mới nhận.
+Thông báo cũ không được gửi lại. Tính năng dùng cùng một Firebase project
+cho cả hai bên.
+
+| Sự kiện | Ai nhận |
+|---|---|
+| Mở, chốt, mở lại, huỷ hoặc xoá đợt · báo số dư hằng ngày · phản hồi chung của nhà bán | Mọi tài khoản đã bật thông báo |
+| Hết món · được chọn đi lấy đồ · nhà bán báo đã sẵn hàng | Người đặt đúng món hoặc người được chọn đi lấy |
+| Yêu cầu thanh toán của nhà bán | Admin |
+| Chia tiền mua ngoài | Người có giao dịch chia tiền |
+
+Bấm thông báo để mở đợt đặt món, quỹ cá nhân hoặc trang quản lý đợt. Tin của
+nhà bán không trỏ sang Panchat vì có thể Chrome nhận tin trước khi Panchat gửi được.
+Thông báo Chrome không hiện số tiền, danh sách người hay nội dung tin nhà bán.
+Đóng tab vẫn nhận thông báo. Đăng xuất hoặc đổi tài khoản sẽ tắt thông báo
+của tài khoản cũ trên trình duyệt đó. Tài khoản mới có thể tự bật lại.
+Các tin theo lịch vẫn tuân theo cấu hình scheduler hiện tại.
+Firebase được thử trước. Nếu Firebase chậm, Panchat vẫn gửi sau tối đa 1,5
+giây chờ. Lỗi Panchat không chặn Chrome, và việc chạy lại webhook hoặc job
+báo số dư không gửi lại cùng thông báo Chrome.
+
+| Nơi cấu hình | Biến môi trường | Giá trị |
+|---|---|---|
+| Render → Environment | `FCM_SERVICE_ACCOUNT_JSON` | Toàn bộ JSON của service account có quyền gửi FCM. Đây là secret, chỉ đặt trên Render. |
+| Vercel → Environment Variables → Production | `VITE_FIREBASE_CONFIG` | JSON cấu hình công khai của Firebase Web App, gồm ít nhất `apiKey`, `appId`, `messagingSenderId`, `projectId`. Dán JSON, không dán dòng `const firebaseConfig = …`. |
+| Vercel → Environment Variables → Production | `VITE_FIREBASE_VAPID_KEY` | Public key trong Firebase → Project settings → Cloud Messaging → Web Push certificates. |
+
+Bật Firebase Cloud Messaging API (HTTP v1) và FCM Registration API nếu chưa bật.
+Đừng đặt service-account JSON hoặc private key vào biến `VITE_*` hay commit
+chúng lên Git. [Hướng dẫn Firebase Web](https://firebase.google.com/docs/cloud-messaging/js/client) · [Quyền gửi HTTP v1](https://firebase.google.com/docs/cloud-messaging/auth-server)
+
+Sau khi đặt biến, deploy lại Render và Vercel từ cùng bản code. Render chạy
+migration tạo bảng đăng ký và chống gửi trùng lúc khởi động. Trong Chrome, đăng nhập,
+vào trang **Đặt theo đợt**, bấm **Bật thông báo Chrome** rồi chọn **Allow**.
+Mở một đợt thử từ trang admin và kiểm tra thông báo cả khi đang xem app lẫn
+khi đã đóng tab. Để ngừng nhận trên trình duyệt đó, bấm **Tắt thông báo Chrome**.
+
 ### Yêu cầu
 - Elixir 1.18+, Erlang/OTP 27
-- Node 20+
+- Node 24.x (từ 24.12.0)
 - PostgreSQL đang chạy
 
 ### 1. Backend (cổng 4003)

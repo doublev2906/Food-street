@@ -3,6 +3,7 @@ defmodule FoodStreetWeb.Admin.ExternalPurchaseController do
   use FoodStreetWeb, :controller
 
   alias FoodStreet.Fund
+  alias FoodStreet.BrowserPush
   alias FoodStreet.Guardian
   alias FoodStreet.Panchat
 
@@ -40,6 +41,8 @@ defmodule FoodStreetWeb.Admin.ExternalPurchaseController do
   # Báo Panchat khi chia tiền (best-effort, tag @all). Gửi bằng token bot
   # (env `PANCHAT_BOT_TOKEN`), ký tên admin thực hiện ở cuối tin.
   defp notify_split(purchase, admin) do
+    BrowserPush.notify(:external_purchase, purchase)
+
     case Panchat.send_external_purchase(purchase, admin.name) do
       {:ok, _} ->
         %{sent: true}

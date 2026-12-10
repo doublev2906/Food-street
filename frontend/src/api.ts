@@ -334,8 +334,12 @@ export const tokenStore = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 };
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = tokenStore.get();
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  session?: { token: string | null; preserveSession: boolean },
+): Promise<T> {
+  const token = session ? session.token : tokenStore.get();
   // FormData (upload file): để trình duyệt tự đặt Content-Type kèm boundary multipart.
   const isForm = options.body instanceof FormData;
   const headers: Record<string, string> = {
@@ -357,7 +361,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     body = { error: `HTTP ${res.status}` };
   }
   if (!res.ok) {
-    if (res.status === 401) tokenStore.clear();
+    if (res.status === 401 && !session?.preserveSession && token === tokenStore.get()) tokenStore.clear();
     throw new ApiError(res.status, body);
   }
   return body as T;
@@ -387,6 +391,20 @@ export const api = {
     }),
 
   // ---- User ----
+  browserPushStatus: () =>
+    request<{ enabled: boolean }>("/browser_push", {}, { token: tokenStore.get(), preserveSession: true }),
+  subscribeBrowserPush: (token: string, session: string) =>
+    request<void>("/browser_push", {
+      method: "POST",
+      body: JSON.stringify({ fcm_token: token }),
+    }, { token: session, preserveSession: true }),
+  unsubscribeBrowserPush: (token: string, session: string) =>
+    request<void>("/browser_push", {
+      method: "DELETE",
+      body: JSON.stringify({ fcm_token: token }),
+      keepalive: true,
+      signal: AbortSignal.timeout(4_000),
+    }, { token: session, preserveSession: true }),
   menu: () => request<{ data: MenuItem[] }>("/menu"),
   // status_counts đếm TOÀN BỘ đơn theo trạng thái (dòng tổng kết không đếm từ 1 trang được)
   myOrders: (page = 1, pageSize = 10) =>

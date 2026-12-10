@@ -99,6 +99,7 @@ defmodule FoodStreet.Ordering do
     |> GroupOrder.changeset(attrs)
     |> Repo.insert()
     |> preload_group()
+    |> tap(&FoodStreet.BrowserPush.order_created/1)
   end
 
   def update_group_order(%GroupOrder{} = go, attrs) do

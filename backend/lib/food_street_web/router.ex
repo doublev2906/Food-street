@@ -44,6 +44,9 @@ defmodule FoodStreetWeb.Router do
     pipe_through [:api, :auth]
 
     get "/me", AuthController, :me
+    get "/browser_push", BrowserPushController, :show
+    post "/browser_push", BrowserPushController, :create
+    delete "/browser_push", BrowserPushController, :delete
     put "/profile", ProfileController, :update
     put "/password", ProfileController, :change_password
 

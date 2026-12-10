@@ -1,10 +1,11 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./auth";
+import { browserPushAvailable, watchBrowserPush } from "./browserPush";
 import { Spinner } from "./components";
 import Login from "./pages/Login";
 import UserDashboard from "./pages/UserDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 function Protected({
   children,
@@ -37,6 +38,10 @@ function Home() {
 }
 
 export default function App() {
+  useEffect(() => {
+    if (browserPushAvailable()) return watchBrowserPush();
+  }, []);
+
   return (
     <Routes>
       <Route path="/login" element={<Login />} />

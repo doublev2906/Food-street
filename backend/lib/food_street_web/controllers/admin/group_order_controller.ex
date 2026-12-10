@@ -2,6 +2,7 @@ defmodule FoodStreetWeb.Admin.GroupOrderController do
   use FoodStreetWeb, :controller
 
   alias FoodStreet.Ordering
+  alias FoodStreet.BrowserPush
   alias FoodStreet.Guardian
   alias FoodStreet.Panchat
   alias FoodStreet.PancakePage
@@ -106,6 +107,8 @@ defmodule FoodStreetWeb.Admin.GroupOrderController do
 
   # Báo Panchat khi xoá đợt (best-effort, ký tên admin thực hiện).
   defp notify_deleted(go, admin) do
+    BrowserPush.notify(:group_deleted)
+
     case Panchat.send_group_deleted(go, admin.name) do
       {:ok, _} ->
         :ok
@@ -183,6 +186,9 @@ defmodule FoodStreetWeb.Admin.GroupOrderController do
 
   # Báo Panchat khi hoàn quỹ (mở lại / huỷ đợt) — best-effort, ký tên admin thực hiện.
   defp notify_refunded(group, count, total, mode, admin) do
+    event = if mode == :reopen, do: :group_reopened, else: :group_cancelled
+    BrowserPush.notify(event, group.id)
+
     case Panchat.send_group_refunded(group, count, total, mode, admin.name) do
       {:ok, _} ->
         %{sent: true}
@@ -245,6 +251,8 @@ defmodule FoodStreetWeb.Admin.GroupOrderController do
 
   # Gửi tin tổng kết vào Panchat khi chốt đợt (best-effort, ký tên admin bấm chốt).
   defp notify_closed(group, count, admin) do
+    BrowserPush.notify(:group_closed, group.id)
+
     total =
       Enum.reduce(group.orders || [], Decimal.new(0), fn o, acc ->
         if o.status == "cancelled", do: acc, else: Decimal.add(acc, o.total_amount)
@@ -265,6 +273,8 @@ defmodule FoodStreetWeb.Admin.GroupOrderController do
   defp notify_runners(_go, [], _admin), do: %{skipped: true}
 
   defp notify_runners(go, runners, admin) do
+    BrowserPush.notify(:runners_picked, {go.id, runners})
+
     case Panchat.send_runners_picked(go, runners, admin.name) do
       {:ok, _} ->
         %{sent: true}

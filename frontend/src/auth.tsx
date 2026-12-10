@@ -6,12 +6,13 @@ import {
   type ReactNode,
 } from "react";
 import { api, tokenStore, type User } from "./api";
+import { syncBrowserPushAccount } from "./browserPush";
 
 interface AuthState {
   user: User | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<User>;
-  logout: () => void;
+  logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -24,37 +25,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const token = tokenStore.get();
     if (!token) {
+      void syncBrowserPushAccount(null);
       setLoading(false);
       return;
     }
     api
       .me()
-      .then((res) => setUser(res.user))
-      .catch(() => {
-        tokenStore.clear();
-        setUser(null);
+      .then(async (res) => {
+        if (tokenStore.get() !== token) return;
+        await syncBrowserPushAccount(res.user.id);
+        if (tokenStore.get() === token) setUser(res.user);
+      })
+      .catch(async () => {
+        if (tokenStore.get() !== token && tokenStore.get() !== null) return;
+        await syncBrowserPushAccount(null);
+        if (tokenStore.get() === token || tokenStore.get() === null) {
+          tokenStore.clear();
+          setUser(null);
+        }
       })
       .finally(() => setLoading(false));
   }, []);
 
   const login = async (username: string, password: string) => {
     const res = await api.login(username, password);
+    // Revoke the old browser owner before making the new account visible.
+    await syncBrowserPushAccount(res.user.id);
     tokenStore.set(res.token);
     setUser(res.user);
     return res.user;
   };
 
-  const logout = () => {
+  const logout = async () => {
+    const session = tokenStore.get();
+    const revocation = syncBrowserPushAccount(null);
     // Xoá cookie xem trang /share (HttpOnly nên chỉ backend xoá được); lỗi mạng thì bỏ qua.
     api.logout().catch(() => {});
-    tokenStore.clear();
-    setUser(null);
+    await revocation;
+    if (tokenStore.get() === session) {
+      tokenStore.clear();
+      setUser(null);
+    }
   };
 
   const refresh = async () => {
     try {
+      const session = tokenStore.get();
       const res = await api.me();
-      setUser(res.user);
+      if (tokenStore.get() === session) {
+        await syncBrowserPushAccount(res.user.id);
+        if (tokenStore.get() === session) setUser(res.user);
+      }
     } catch {
       /* ignore */
     }

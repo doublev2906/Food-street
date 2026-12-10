@@ -23,9 +23,9 @@ sudo apt update
 sudo apt install -y build-essential git curl nginx postgresql postgresql-contrib \
   automake autoconf libssl-dev libncurses5-dev unzip
 
-echo "==> [2/7] Cài Node 20"
-if ! command -v node >/dev/null || [ "$(node -v | cut -d. -f1 | tr -d v)" -lt 20 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+echo "==> [2/7] Cài Node 24.12+"
+if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major === 24 && minor >= 12 ? 0 : 1)' 2>/dev/null; then
+  curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
   sudo apt install -y nodejs
 fi
 node -v

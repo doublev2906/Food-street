@@ -2,7 +2,7 @@
 # (HTTP thường trên cổng WEB_PORT, mặc định 3200) + proxy /api sang backend.
 
 # ---- Tầng build ----
-FROM node:20-slim AS build
+FROM node:24-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci

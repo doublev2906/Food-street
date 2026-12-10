@@ -149,7 +149,7 @@ cd /opt/food_street
 bash scripts/server_bootstrap.sh
 ```
 
-Script tự: cài Elixir/Erlang (asdf) + Node 20 + PostgreSQL + Nginx, tạo DB,
+Script tự: cài Elixir/Erlang (asdf) + Node 24.12 trở lên trong nhánh 24 + PostgreSQL + Nginx, tạo DB,
 tạo `/etc/food_street/env`, cài systemd service + cấu hình Nginx.
 
 Sau đó làm theo hướng dẫn in ra cuối script:

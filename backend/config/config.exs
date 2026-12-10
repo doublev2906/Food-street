@@ -7,6 +7,8 @@
 # General application configuration
 import Config
 
+config :phoenix, :filter_parameters, ["password", "fcm_token"]
+
 config :food_street,
   ecto_repos: [FoodStreet.Repo],
   generators: [timestamp_type: :utc_datetime, binary_id: true]
