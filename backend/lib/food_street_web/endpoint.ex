@@ -48,8 +48,16 @@ defmodule FoodStreetWeb.Endpoint do
   plug Plug.Head
   plug Plug.Session, @session_options
 
-  plug CORSPlug,
-    origin: ["http://localhost:5173", "http://localhost:5174", "http://127.0.0.1:5173"]
+  plug CORSPlug, origin: &__MODULE__.cors_origins/0
 
   plug FoodStreetWeb.Router
+
+  @doc false
+  def cors_origins do
+    Application.get_env(:food_street, :cors_origins, [
+      "http://localhost:5173",
+      "http://localhost:5174",
+      "http://127.0.0.1:5173"
+    ])
+  end
 end

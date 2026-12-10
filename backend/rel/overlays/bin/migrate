@@ -1,3 +1,6 @@
 #!/bin/sh
 cd -P -- "$(dirname -- "$0")"
+if [ -n "$DATABASE_URL_UNPOOLED" ]; then
+  export DATABASE_URL="$DATABASE_URL_UNPOOLED"
+fi
 exec ./food_street eval FoodStreet.Release.migrate

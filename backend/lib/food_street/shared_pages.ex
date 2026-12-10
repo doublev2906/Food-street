@@ -12,12 +12,14 @@ defmodule FoodStreet.SharedPages do
   `shared_page_states`, dùng chung cho mọi người, giữ nguyên khi ghi đè file.
 
   Folder gốc cấu hình qua `config :food_street, :share_dir` (prod: env `SHARE_DIR`).
+  Khi bật Neon Object Storage, nội dung upload nằm trong bucket riêng và đường dẫn
+  nằm trong Postgres, thay cho folder trên đĩa.
   """
 
   import Ecto.Query
 
   alias FoodStreet.Repo
-  alias FoodStreet.SharedPages.State
+  alias FoodStreet.SharedPages.{ObjectCatalog, ObjectStore, State}
 
   @allowed_exts ~w(.html .htm)
   @max_bytes 20 * 1024 * 1024
@@ -79,17 +81,7 @@ defmodule FoodStreet.SharedPages do
           {:ok, %{dir: String.t(), folders: [entry()], files: [entry()]}} | {:error, :not_found}
   def list(dir_rel \\ "") do
     with {:ok, %{rel: rel, abs: abs}} <- resolve(dir_rel),
-         {:ok, names} <- ls(abs, rel) do
-      entries =
-        names
-        |> Enum.reject(&hidden?/1)
-        |> Enum.flat_map(fn name ->
-          case entry(join(rel, name)) do
-            {:ok, e} -> [e]
-            :error -> []
-          end
-        end)
-
+         {:ok, entries} <- list_entries(rel, abs) do
       {folders, files} = Enum.split_with(entries, &(&1.type == :folder))
 
       {:ok,
@@ -98,6 +90,22 @@ defmodule FoodStreet.SharedPages do
          folders: Enum.sort_by(folders, & &1.name),
          files: Enum.sort_by(files, & &1.updated_at, :desc)
        }}
+    end
+  end
+
+  defp list_entries(rel, abs) do
+    if ObjectStore.enabled?() do
+      ObjectCatalog.list(rel)
+    else
+      with {:ok, names} <- ls(abs, rel) do
+        entries =
+          for name <- names,
+              plain_segment?(name),
+              {:ok, entry} <- [local_entry(join(rel, name), Path.join(abs, name))],
+              do: entry
+
+        {:ok, entries}
+      end
     end
   end
 
@@ -113,8 +121,17 @@ defmodule FoodStreet.SharedPages do
   @doc "Thông tin 1 file / thư mục theo đường dẫn tương đối."
   @spec entry(String.t()) :: {:ok, entry()} | :error
   def entry(rel) do
-    with {:ok, %{rel: rel, abs: abs}} <- resolve(rel),
-         {:ok, %File.Stat{type: type, size: size, mtime: mtime}}
+    case resolve(rel) do
+      {:ok, %{rel: rel, abs: abs}} ->
+        if ObjectStore.enabled?(), do: ObjectCatalog.entry(rel), else: local_entry(rel, abs)
+
+      _ ->
+        :error
+    end
+  end
+
+  defp local_entry(rel, abs) do
+    with {:ok, %File.Stat{type: type, size: size, mtime: mtime}}
          when type in [:regular, :directory] <-
            File.stat(abs, time: :posix) do
       type = if type == :directory, do: :folder, else: :file
@@ -133,18 +150,38 @@ defmodule FoodStreet.SharedPages do
     end
   end
 
+  @doc false
+  def read(rel) do
+    with {:ok, %{rel: rel, abs: abs}} <- resolve(rel) do
+      cond do
+        ObjectStore.enabled?() -> ObjectCatalog.read(rel)
+        File.regular?(abs) -> {:ok, {:file, abs}}
+        true -> {:error, :not_found}
+      end
+    end
+  end
+
   @doc "Tạo thư mục con (tên được chuẩn hoá như tên file)."
   @spec create_folder(String.t() | nil, String.t() | nil) :: {:ok, entry()} | {:error, atom()}
   def create_folder(parent_rel, name) do
     with {:ok, %{rel: parent, abs: parent_abs}} <- resolve(parent_rel),
-         :ok <- ensure_dir(parent_abs, parent),
          {:ok, folder} <- sanitize_folder_name(name) do
-      abs = Path.join(parent_abs, folder)
+      if ObjectStore.enabled?() do
+        ObjectCatalog.create_folder(parent, folder)
+      else
+        create_local_folder(parent, parent_abs, folder)
+      end
+    end
+  end
 
+  defp create_local_folder(parent, parent_abs, folder) do
+    abs = Path.join(parent_abs, folder)
+
+    with :ok <- ensure_dir(parent_abs, parent) do
       case File.mkdir(abs) do
         :ok ->
           inherit_owner(abs)
-          entry(join(parent, folder))
+          local_entry(join(parent, folder), abs)
 
         {:error, :eexist} ->
           {:error, :already_exists}
@@ -163,14 +200,28 @@ defmodule FoodStreet.SharedPages do
   @spec save(Plug.Upload.t(), String.t() | nil, keyword()) :: {:ok, map()} | {:error, atom()}
   def save(%Plug.Upload{path: tmp_path, filename: filename}, dir_rel \\ "", opts \\ []) do
     with {:ok, %{rel: rel, abs: dir_abs}} <- resolve(dir_rel),
-         :ok <- ensure_dir(dir_abs, rel),
          {:ok, name} <- sanitize_name(filename),
          {:ok, %File.Stat{size: size}} <- File.stat(tmp_path),
          :ok <- check_size(size) do
+      overwrite? = Keyword.get(opts, :overwrite, false)
+
+      if ObjectStore.enabled?() do
+        with {:ok, bytes} <- File.read(tmp_path),
+             :ok <- check_size(byte_size(bytes)) do
+          ObjectCatalog.save(rel, name, bytes, overwrite?)
+        end
+      else
+        save_local(tmp_path, rel, dir_abs, name, overwrite?)
+      end
+    end
+  end
+
+  defp save_local(tmp_path, rel, dir_abs, name, overwrite?) do
+    with :ok <- ensure_dir(dir_abs, rel) do
       dest = Path.join(dir_abs, name)
       replaced? = File.exists?(dest)
 
-      if replaced? and not Keyword.get(opts, :overwrite, false) do
+      if replaced? and not overwrite? do
         {:error, :already_exists}
       else
         write(tmp_path, dest, join(rel, name), replaced?)
@@ -207,8 +258,22 @@ defmodule FoodStreet.SharedPages do
   """
   @spec rename(String.t() | nil, String.t() | nil) :: {:ok, entry()} | {:error, atom()}
   def rename(rel, new_name) when is_binary(rel) and is_binary(new_name) do
-    with {:ok, %{rel: rel, abs: abs}} when rel != "" <- resolve(rel),
-         {:ok, %File.Stat{type: type}} when type in [:regular, :directory] <- File.stat(abs),
+    with {:ok, %{rel: rel, abs: abs}} when rel != "" <- resolve(rel) do
+      if ObjectStore.enabled?() do
+        ObjectCatalog.rename(rel, &rename_target(&1, rel, new_name))
+      else
+        rename_local(rel, abs, new_name)
+      end
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def rename(rel, _new_name) when is_binary(rel), do: {:error, :invalid_name}
+  def rename(_rel, _new_name), do: {:error, :not_found}
+
+  defp rename_local(rel, abs, new_name) do
+    with {:ok, %File.Stat{type: type}} when type in [:regular, :directory] <- File.stat(abs),
          {:ok, name} <- rename_target(type, abs, new_name) do
       new_rel = rel |> String.split("/") |> Enum.drop(-1) |> Enum.join("/") |> join(name)
       dest = Path.join(Path.dirname(abs), name)
@@ -224,9 +289,6 @@ defmodule FoodStreet.SharedPages do
       _ -> {:error, :not_found}
     end
   end
-
-  def rename(rel, _new_name) when is_binary(rel), do: {:error, :invalid_name}
-  def rename(_rel, _new_name), do: {:error, :not_found}
 
   defp rename_target(:directory, _abs, new_name), do: sanitize_folder_name(new_name)
 
@@ -272,12 +334,13 @@ defmodule FoodStreet.SharedPages do
 
   # Xoá trước dữ liệu sót ở đường dẫn đích (trang/thư mục cũ bị xoá ngoài app, vd rsync) để
   # không dính sang cái vừa đổi tên, rồi mới chuyển dữ liệu sang.
-  defp move_states(:regular, rel, new_rel) do
+  @doc false
+  def move_states(:regular, rel, new_rel) do
     Repo.delete_all(from s in State, where: s.page_path == ^new_rel)
     Repo.update_all(from(s in State, where: s.page_path == ^rel), set: [page_path: new_rel])
   end
 
-  defp move_states(:directory, rel, new_rel) do
+  def move_states(:directory, rel, new_rel) do
     Repo.delete_all(from s in State, where: like(s.page_path, ^like_prefix(new_rel)))
 
     # length() tính theo ký tự ở phía DB, khớp substr (String.length đếm grapheme thì lệch).
@@ -301,26 +364,17 @@ defmodule FoodStreet.SharedPages do
   end
 
   # Mọi đường dẫn nằm trong thư mục `rel`; escape \ % _ để "a_b" không khớp nhầm "axb/...".
-  defp like_prefix(rel), do: String.replace(rel, ~r/[\\%_]/, "\\\\\\0") <> "/%"
+  @doc false
+  def like_prefix(rel), do: String.replace(rel, ~r/[\\%_]/, "\\\\\\0") <> "/%"
 
   @doc "Xoá 1 file hoặc cả thư mục (kèm toàn bộ bên trong) + dữ liệu đã nhập trên các trang đó."
   @spec delete(String.t()) :: :ok | {:error, :not_found}
   def delete(rel) when is_binary(rel) do
-    with {:ok, %{rel: rel, abs: abs}} when rel != "" <- resolve(rel),
-         {:ok, %File.Stat{type: type}} <- File.stat(abs) do
-      case type do
-        :regular ->
-          File.rm!(abs)
-          Repo.delete_all(from s in State, where: s.page_path == ^rel)
-          :ok
-
-        :directory ->
-          File.rm_rf!(abs)
-          Repo.delete_all(from s in State, where: like(s.page_path, ^like_prefix(rel)))
-          :ok
-
-        _ ->
-          {:error, :not_found}
+    with {:ok, %{rel: rel, abs: abs}} when rel != "" <- resolve(rel) do
+      if ObjectStore.enabled?() do
+        ObjectCatalog.delete(rel)
+      else
+        delete_local(rel, abs)
       end
     else
       _ -> {:error, :not_found}
@@ -328,6 +382,32 @@ defmodule FoodStreet.SharedPages do
   end
 
   def delete(_), do: {:error, :not_found}
+
+  defp delete_local(rel, abs) do
+    case File.stat(abs) do
+      {:ok, %File.Stat{type: :regular}} ->
+        File.rm!(abs)
+        delete_states(:regular, rel)
+
+      {:ok, %File.Stat{type: :directory}} ->
+        File.rm_rf!(abs)
+        delete_states(:directory, rel)
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  @doc false
+  def delete_states(:regular, rel) do
+    Repo.delete_all(from s in State, where: s.page_path == ^rel)
+    :ok
+  end
+
+  def delete_states(:directory, rel) do
+    Repo.delete_all(from s in State, where: like(s.page_path, ^like_prefix(rel)))
+    :ok
+  end
 
   # ---------------------------------------------------------------------------
   # Dữ liệu người xem nhập trên trang (dùng chung)
@@ -339,10 +419,7 @@ defmodule FoodStreet.SharedPages do
   @doc "Đường dẫn còn là 1 file trong folder chia sẻ không (false nếu đã bị đổi tên / xoá)."
   @spec page?(String.t()) :: boolean()
   def page?(rel) when is_binary(rel) do
-    case resolve(rel) do
-      {:ok, %{rel: rel, abs: abs}} when rel != "" -> File.regular?(abs)
-      _ -> false
-    end
+    match?({:ok, %{type: :file}}, entry(rel))
   end
 
   def page?(_), do: false

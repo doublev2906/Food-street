@@ -13,6 +13,10 @@ config :food_street, FoodStreet.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
+if test_database_url = System.get_env("TEST_DATABASE_URL") do
+  config :food_street, FoodStreet.Repo, url: test_database_url
+end
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :food_street, FoodStreetWeb.Endpoint,

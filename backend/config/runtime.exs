@@ -28,9 +28,65 @@ if frontend_url = System.get_env("FRONTEND_URL") do
   config :food_street, :frontend_url, frontend_url
 end
 
+if cors_origins = System.get_env("CORS_ORIGINS") do
+  origins =
+    cors_origins |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+  unless Enum.all?(origins, fn origin ->
+           uri = URI.parse(origin)
+
+           uri.scheme in ["http", "https"] and is_binary(uri.host) and uri.host != "" and
+             is_nil(uri.path) and is_nil(uri.userinfo) and is_nil(uri.query) and
+             is_nil(uri.fragment)
+         end) do
+    raise "CORS_ORIGINS must contain exact HTTP(S) origins without paths"
+  end
+
+  config :food_street, :cors_origins, origins
+end
+
 # Folder trang HTML chia sẻ — trong Docker là volume mount từ share/ của repo trên host.
 if share_dir = System.get_env("SHARE_DIR") do
   config :food_street, :share_dir, share_dir
+end
+
+# Neon supplies AWS-standard credentials for the linked branch's private bucket.
+if config_env() != :test do
+  with endpoint when is_binary(endpoint) and endpoint != "" <-
+         System.get_env("AWS_ENDPOINT_URL_S3") do
+    config :food_street, :shared_page_object_storage,
+      endpoint: endpoint,
+      bucket: System.get_env("SHARE_S3_BUCKET", "uploads"),
+      signing: [
+        access_key_id: System.fetch_env!("AWS_ACCESS_KEY_ID"),
+        secret_access_key: System.fetch_env!("AWS_SECRET_ACCESS_KEY"),
+        region: System.fetch_env!("AWS_REGION"),
+        service: :s3
+      ]
+  end
+
+  if System.get_env("RUN_ORDER_SCHEDULER") in ~w(false 0) do
+    config :food_street, FoodStreet.OrderScheduler, enabled: false
+  end
+
+  with guardian_secret when is_binary(guardian_secret) and guardian_secret != "" <-
+         System.get_env("GUARDIAN_SECRET_KEY") do
+    config :food_street, FoodStreet.Guardian, secret_key: guardian_secret
+  end
+
+  # Postgrex's ssl: true verifies the server with the OS trust store and hostname.
+  # Neon URLs use libpq's sslmode parameter, which does not enable TLS in Postgrex.
+  if database_url = System.get_env("DATABASE_URL") do
+    uri = URI.parse(database_url)
+    sslmode = URI.decode_query(uri.query || "")["sslmode"]
+
+    config :food_street, FoodStreet.Repo,
+      url: database_url,
+      ssl:
+        String.ends_with?(uri.host || "", ".neon.tech") or
+          sslmode in ~w(require verify-ca verify-full),
+      show_sensitive_data_on_connection_error: false
+  end
 end
 
 # Secret bảo vệ webhook Pancake Page (nhúng trong URL webhook đăng ký với Pancake).
@@ -65,18 +121,11 @@ if ch = System.get_env("PANCHAT_CHANNEL_ID") do
 end
 
 if config_env() == :prod do
-  database_url =
-    System.get_env("DATABASE_URL") ||
-      raise """
-      environment variable DATABASE_URL is missing.
-      For example: ecto://USER:PASS@HOST/DATABASE
-      """
+  System.fetch_env!("DATABASE_URL")
 
   maybe_ipv6 = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
 
   config :food_street, FoodStreet.Repo,
-    # ssl: true,
-    url: database_url,
     pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10"),
     # For machines with several cores, consider starting multiple pools of `pool_size`
     # pool_count: 4,
@@ -94,7 +143,7 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  host = System.get_env("PHX_HOST") || System.get_env("RENDER_EXTERNAL_HOSTNAME") || "example.com"
 
   config :food_street, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 

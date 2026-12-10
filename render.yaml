@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: food-street-api
+    runtime: elixir
+    region: singapore
+    plan: free
+    autoDeployTrigger: checksPass
+    rootDir: backend
+    buildCommand: mix deps.get --only prod && mix release --overwrite
+    startCommand: _build/prod/rel/food_street/bin/migrate && exec _build/prod/rel/food_street/bin/server
+    healthCheckPath: /api/health
+    envVars:
+      - key: MIX_ENV
+        value: prod
+      - key: ELIXIR_VERSION
+        value: "1.18.3"
+      - key: ERLANG_VERSION
+        value: "27.3"
+      - key: POOL_SIZE
+        value: "5"
+      - key: RUN_ORDER_SCHEDULER
+        value: "false"
+      - key: FRONTEND_URL
+        value: https://footstreet-one.vercel.app
+      - key: CORS_ORIGINS
+        value: https://footstreet-one.vercel.app
+      - key: SECRET_KEY_BASE
+        generateValue: true
+      - key: GUARDIAN_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_REGION
+        sync: false

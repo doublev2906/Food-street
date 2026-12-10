@@ -9,6 +9,8 @@
 
 # Biến môi trường production (secret, DB pass) — không commit.
 /.env
+/.env.local
+/food_street_prod.sql
 
 # Trang HTML chia sẻ (/share) — repo đang public nên KHÔNG commit nội dung,
 # upload qua UI admin hoặc `make share`. Giữ .gitkeep để git tạo sẵn folder.
@@ -18,3 +20,5 @@
 # Playwright MCP artifacts
 .playwright-mcp/
 /backend/config/dev.local.exs.example
+.neon
+node_modules/

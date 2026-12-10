@@ -51,12 +51,11 @@ defmodule FoodStreetWeb.ShareController do
   end
 
   defp serve(conn, segments, user) do
-    with {:ok, %{rel: rel, abs: abs}} <- SharedPages.resolve(segments) do
-      case File.stat(abs) do
-        {:ok, %File.Stat{type: :directory}} -> serve_dir(conn, rel, abs, user)
-        {:ok, %File.Stat{type: :regular}} -> serve_file(conn, rel, abs, user)
-        # Folder gốc chưa có (chưa ai upload) -> danh sách rỗng.
-        _ when rel == "" -> serve_dir(conn, rel, abs, user)
+    with {:ok, %{rel: rel}} <- SharedPages.resolve(segments) do
+      case SharedPages.entry(rel) do
+        {:ok, %{type: :folder}} -> serve_dir(conn, rel, user)
+        {:ok, %{type: :file}} -> serve_file(conn, rel, user)
+        _ when rel == "" -> serve_dir(conn, rel, user)
         _ -> not_found(conn)
       end
     else
@@ -65,45 +64,74 @@ defmodule FoodStreetWeb.ShareController do
   end
 
   # URL thư mục luôn có "/" cuối để link tương đối trong index.html đúng chỗ.
-  defp serve_dir(conn, rel, abs, user) do
-    index = Path.join(abs, "index.html")
+  defp serve_dir(conn, rel, user) do
+    index = Path.join(rel, "index.html")
 
     cond do
       not String.ends_with?(conn.request_path, "/") ->
         redirect(conn, to: conn.request_path <> "/")
 
-      File.regular?(index) ->
-        serve_file(conn, Path.join([rel, "index.html"]) |> String.trim_leading("/"), index, user)
+      SharedPages.page?(index) ->
+        serve_file(conn, index, user)
 
       is_nil(user) ->
         redirect_to_login(conn)
 
       true ->
-        {:ok, listing} = SharedPages.list(rel)
+        case SharedPages.list(rel) do
+          {:ok, listing} ->
+            conn
+            |> secure_headers("; default-src 'none'; style-src 'unsafe-inline'")
+            |> put_resp_content_type("text/html")
+            |> send_resp(200, ShareListing.render(listing))
 
-        conn
-        |> secure_headers("; default-src 'none'; style-src 'unsafe-inline'")
-        |> put_resp_content_type("text/html")
-        |> send_resp(200, ShareListing.render(listing))
+          _ ->
+            not_found(conn)
+        end
     end
   end
 
-  defp serve_file(conn, rel, abs, user) do
-    if String.downcase(Path.extname(abs)) in SharedPages.allowed_exts() do
-      html = File.read!(abs) |> inject(rel, user)
+  defp serve_file(conn, rel, user) do
+    case SharedPages.read(rel) do
+      {:ok, source} ->
+        respond_with_file(conn, source, rel, user)
 
-      conn
-      |> secure_headers()
-      |> put_resp_content_type("text/html")
-      |> send_resp(200, html)
+      {:error, :not_found} ->
+        not_found(conn)
+
+      {:error, :storage_unavailable} ->
+        conn
+        |> secure_headers()
+        |> put_resp_content_type("text/plain")
+        |> send_resp(503, "Không thể tải trang lúc này.")
+    end
+  end
+
+  defp respond_with_file(conn, source, rel, user) do
+    if String.downcase(Path.extname(rel)) in SharedPages.allowed_exts() do
+      case read_html(source) do
+        {:ok, html} ->
+          conn
+          |> secure_headers()
+          |> put_resp_content_type("text/html")
+          |> send_resp(200, inject(html, rel, user))
+
+        {:error, _} ->
+          not_found(conn)
+      end
     else
       # File khác (ảnh, css, js… rsync kèm trang) -> trả nguyên.
-      conn
-      |> secure_headers()
-      |> put_resp_content_type(MIME.from_path(abs), nil)
-      |> send_file(200, abs)
+      conn = conn |> secure_headers() |> put_resp_content_type(MIME.from_path(rel), nil)
+
+      case source do
+        {:file, abs} -> send_file(conn, 200, abs)
+        {:body, bytes} -> send_resp(conn, 200, bytes)
+      end
     end
   end
+
+  defp read_html({:file, abs}), do: File.read(abs)
+  defp read_html({:body, bytes}), do: {:ok, bytes}
 
   defp not_found(conn) do
     conn

@@ -1,5 +1,30 @@
 # Deploy Food Street lên VPS Ubuntu
 
+## Triển khai mới trên Render và Vercel
+
+1. Restore dữ liệu PostgreSQL cũ vào Neon qua `DATABASE_URL_UNPOOLED`, trước
+   khi chạy release lần đầu. Dùng `pg_restore --no-owner --no-privileges` cho
+   bản backup dạng archive. Đối chiếu số bảng, số dòng và các phiên bản trong
+   `schema_migrations` trước khi để release chạy các migration còn thiếu.
+2. Render dùng Blueprint `render.yaml`, runtime Elixir, region Singapore, thư
+   mục `backend/` và health check `/api/health`. Start command chạy migration
+   qua URL direct rồi mở Phoenix với URL pooled. Điền `DATABASE_URL`,
+   `DATABASE_URL_UNPOOLED` và bốn biến `AWS_*` do `neon deploy` sinh. Nếu dùng
+   webhook Pancake hoặc bot Panchat, chuyển các biến bí mật tương ứng từ môi
+   trường cũ sang Render. Không chạy seed mẫu trên cơ sở dữ liệu đã restore.
+3. Trên Vercel, chọn Root Directory **`frontend`** và Framework Preset **Vite**.
+   Đặt `RENDER_BACKEND_URL=https://<tên-service>.onrender.com` và redeploy sau
+   khi Render báo healthy. Giữ `VITE_API_URL=/api` (mặc định) để cả API và
+   `/share/` qua cùng origin và giữ cookie `fs_share`. Cấu hình `vercel.mjs`
+   cũng phục vụ `index.html` khi mở thẳng `/login` hoặc tải lại một route React.
+
+Giữ VPS cũ để rollback, nhưng không cho hai hệ thống cùng ghi sau cutover.
+Blueprint để `RUN_ORDER_SCHEDULER=false` trong lần triển khai đầu; chỉ bật
+scheduler bên mới sau khi bên cũ đã ngừng chạy các job định kỳ.
+Render Free ngủ khi không có request nên các job trong Phoenix không đảm bảo
+chạy đúng giờ. Dùng instance luôn bật hoặc lịch chạy bên ngoài nếu cần bảo
+đảm giờ mở đợt, báo số dư hoặc gửi thông báo theo lịch.
+
 Có 2 cách: **Docker (khuyến nghị)** hoặc mix release trực tiếp trên host.
 
 ---

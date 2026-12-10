@@ -32,7 +32,14 @@ services:
       PORT: "4003"
       PHX_HOST: ${PHX_HOST}
       SECRET_KEY_BASE: ${SECRET_KEY_BASE}
-      DATABASE_URL: ecto://${DB_USER}:${DB_PASS}@db/${DB_NAME}
+      DATABASE_URL: ${DATABASE_URL:-ecto://${DB_USER}:${DB_PASS}@db/${DB_NAME}}
+      DATABASE_URL_UNPOOLED: ${DATABASE_URL_UNPOOLED:-}
+      GUARDIAN_SECRET_KEY: ${GUARDIAN_SECRET_KEY:-}
+      AWS_ENDPOINT_URL_S3: ${AWS_ENDPOINT_URL_S3:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_REGION: ${AWS_REGION:-}
+      SHARE_S3_BUCKET: ${SHARE_S3_BUCKET:-uploads}
       POOL_SIZE: "10"
       # Secret bảo vệ webhook Pancake Page (nhúng trong URL webhook đăng ký với Pancake).
       PANCAKE_WEBHOOK_SECRET: ${PANCAKE_WEBHOOK_SECRET}
